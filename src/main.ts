@@ -1,8 +1,12 @@
-// Banc d'essai temporaire du monde (remplacé par le vrai point d'entrée).
+// Banc d'essai temporaire (remplacé par le vrai point d'entrée).
 import * as THREE from 'three';
 import { RenderPipeline } from './core/renderer';
 import { loadSettings } from './core/settings';
 import { World } from './world/world';
+import { Input } from './core/input';
+import { Player } from './entities/bee/player';
+import { CameraRig } from './game/cameraRig';
+import { defaultProfile, deriveStats } from './game/profile';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const rp = new RenderPipeline(canvas);
@@ -12,24 +16,37 @@ if (q.has('q')) settings.quality = Number(q.get('q')) as 0;
 rp.applySettings(settings);
 const world = new World(12345, rp.scene, rp.renderer, () => false);
 world.applySettings(settings);
-const px = Number(q.get('x') ?? 160), pz = Number(q.get('z') ?? 40);
-const focus = new THREE.Vector3(px, world.gen.height(px, pz), pz);
+const input = new Input(canvas);
+const profile = defaultProfile();
+const player = new Player(profile, world);
+rp.scene.add(player.rig.root);
+player.teleport(Number(q.get('x') ?? 160), Number(q.get('z') ?? 40));
+const camRig = new CameraRig(rp.camera);
+camRig.yaw = Number(q.get('a') ?? 2.5);
 world.sky.time = Number(q.get('t') ?? 0.36);
-const cam = rp.camera;
+const st = deriveStats(profile, 1);
 const timer = new THREE.Timer();
 timer.connect(document);
-let ang = Number(q.get('a') ?? 0);
+const auto = q.get('auto');
+let tt = 0;
+if (q.get('mode') === 'car') { player.setTransform('car'); }
 function frame(ts: number) {
   timer.update(ts);
   const dt = Math.min(0.05, timer.getDelta());
-  ang += dt * 0.05;
-  cam.position.set(focus.x + Math.cos(ang) * 22, focus.y + 9, focus.z + Math.sin(ang) * 22);
-  cam.lookAt(focus.x, focus.y + 3, focus.z);
-  world.update(dt, focus, cam, rp.renderer, settings.viewDistance);
-  if (q.has('nopost')) rp.renderer.render(rp.scene, cam); else rp.render(dt);
-  if (q.has('nofog')) rp.scene.fog = null;
-  if (q.has('nosky')) world.sky.dome.visible = false;
-  (window as unknown as { __stats: unknown }).__stats = { ...rp.stats(), load: world.loadProgress };
+  tt += dt;
+  input.poll();
+  const l = input.takeLook();
+  camRig.look(l.x, l.y);
+  const mv = auto ? { x: Math.sin(tt * 0.5) * 0.3, y: 1 } : input.move;
+  if (input.consume('transform')) player.setTransform(player.mode === 'car' ? 'robot' : 'car');
+  if (q.has('pose')) { player.anim.attack = Number(q.get('pose')); player.anim.attackT = 0.45; }
+  player.update(dt, { x: mv.x, y: mv.y, camYaw: camRig.moveYaw, jump: input.consume('jump'), jumpHeld: input.isHeld('jump'), sprint: input.isHeld('sprint'), boost: input.isHeld('boost'), faceCamera: false }, st, { car: true, doubleJump: true, glider: true }, 100, false);
+  camRig.update(dt, player.pos, player.yaw, player.mode === 'car', player.speed, (x, z) => world.groundOrWater(x, z));
+  world.update(dt, player.pos, rp.camera, rp.renderer, settings.viewDistance);
+  rp.render(dt);
+  input.endFrame();
+  (window as unknown as { __p: unknown }).__p = player;
+  (window as unknown as { __stats: unknown }).__stats = { ...rp.stats(), load: world.loadProgress, pos: player.pos.toArray().map((v) => +v.toFixed(1)) };
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
