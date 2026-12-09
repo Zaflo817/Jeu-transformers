@@ -17,13 +17,28 @@ const GradeShader = {
     uSat: { value: 1.08 },
     uTime: { value: 0 },
     uUnderwater: { value: 0 },
+    uShock: { value: new THREE.Vector3(0.5, 0.5, 0) }, // centre écran (xy) + rayon (z)
+    uShockStr: { value: 0 },
+    uAberr: { value: 0 },
+    uAspect: { value: 1 },
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float uVignette, uFlash, uDamage, uSat, uTime, uUnderwater; uniform vec3 uFlashColor; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uVignette, uFlash, uDamage, uSat, uTime, uUnderwater, uShockStr, uAberr, uAspect; uniform vec3 uFlashColor, uShock; varying vec2 vUv;
     void main(){
       vec2 uv = vUv;
       if (uUnderwater > 0.0) uv += vec2(sin(uv.y * 30.0 + uTime * 2.0), cos(uv.x * 25.0 + uTime * 1.7)) * 0.003 * uUnderwater;
+      if (uShockStr > 0.001) {
+        vec2 dv = (uv - uShock.xy) * vec2(uAspect, 1.0);
+        float dist = length(dv);
+        float ring = 1.0 - smoothstep(0.0, 0.045, abs(dist - uShock.z));
+        uv -= normalize(dv + vec2(1e-5)) / vec2(uAspect, 1.0) * ring * uShockStr * 0.03;
+      }
       vec4 c = texture2D(tDiffuse, uv);
+      if (uAberr > 0.001) {
+        vec2 off = (uv - 0.5) * uAberr * 0.012;
+        c.r = texture2D(tDiffuse, uv + off).r;
+        c.b = texture2D(tDiffuse, uv - off).b;
+      }
       float l = dot(c.rgb, vec3(0.299, 0.587, 0.114));
       c.rgb = mix(vec3(l), c.rgb, uSat);
       c.rgb = mix(c.rgb, c.rgb * vec3(0.45, 0.75, 1.0) + vec3(0.0, 0.05, 0.12), uUnderwater * 0.8);
@@ -46,7 +61,9 @@ export class RenderPipeline {
   private quality = 2;
   private scale = 1;
   /** Paramètres d'étalonnage, recopiés dans la passe à chaque image. */
-  readonly grading = { vignette: 0.32, flash: 0, flashColor: new THREE.Color(1, 1, 1), damage: 0, sat: 1.08, time: 0, underwater: 0 };
+  readonly grading = { vignette: 0.32, flash: 0, flashColor: new THREE.Color(1, 1, 1), damage: 0, sat: 1.08, time: 0, underwater: 0, shockX: 0.5, shockY: 0.5, shockR: 0, shockStr: 0, aberr: 0 };
+  /** Réduit les effets plein écran (onde, aberration, flash). */
+  reducedMotion = false;
   lost = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -101,7 +118,7 @@ export class RenderPipeline {
     this.renderPass = new RenderPass(this.scene, this.camera);
     composer.addPass(this.renderPass);
     if (bloom) {
-      this.bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.45, 0.32, 1.02);
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.38, 0.3, 1.06);
       composer.addPass(this.bloom);
     }
     composer.addPass(new OutputPass());
@@ -128,10 +145,16 @@ export class RenderPipeline {
     const g = this.grading;
     g.time += dt;
     if (g.flash > 0) g.flash = Math.max(0, g.flash - dt * 4);
+    if (g.shockStr > 0) { g.shockR += dt * 0.9; g.shockStr = Math.max(0, g.shockStr - dt * 2.2); }
+    if (g.aberr > 0) g.aberr = Math.max(0, g.aberr - dt * 3);
     if (this.grade) {
       const u = this.grade.uniforms as typeof GradeShader.uniforms;
       u.uTime.value = g.time; u.uFlash.value = g.flash; u.uFlashColor.value.copy(g.flashColor); u.uDamage.value = g.damage;
       u.uVignette.value = g.vignette; u.uSat.value = g.sat; u.uUnderwater.value = g.underwater;
+      const rm = this.reducedMotion ? 0 : 1;
+      u.uShock.value.set(g.shockX, g.shockY, g.shockR); u.uShockStr.value = g.shockStr * rm; u.uAberr.value = g.aberr * rm;
+      u.uAspect.value = this.camera.aspect;
+      if (this.reducedMotion) u.uFlash.value = Math.min(u.uFlash.value, 0.15);
     }
     if (this.composer) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
@@ -140,6 +163,17 @@ export class RenderPipeline {
   flash(color: number, strength = 0.5): void {
     this.grading.flashColor.setHex(color);
     this.grading.flash = Math.max(this.grading.flash, strength);
+  }
+
+  private tmpV = new THREE.Vector3();
+  /** Onde de choc optique centrée sur un point du monde. */
+  shockwave(world: THREE.Vector3, strength = 1, aberr = 0.5): void {
+    const v = this.tmpV.copy(world).project(this.camera);
+    if (v.z > 1 || Math.abs(v.x) > 1.4 || Math.abs(v.y) > 1.4) return;
+    const g = this.grading;
+    g.shockX = v.x * 0.5 + 0.5; g.shockY = v.y * 0.5 + 0.5; g.shockR = 0.01;
+    g.shockStr = Math.max(g.shockStr, strength);
+    g.aberr = Math.max(g.aberr, aberr);
   }
 
   stats() {
