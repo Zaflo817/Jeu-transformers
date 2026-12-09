@@ -210,8 +210,7 @@ export class Game implements GameCtx {
     if (!this.mods.bosses.includes(id)) this.mods.bosses.push(id);
     this.gainXp(killXp(def.level, this.save.level, true));
     this.save.novium += 150 + def.level * 20;
-    if (def.heart) this.give(def.heart, 1);
-    this.give(def.trophy, 1);
+    // la table de butin du boss contient déjà le trophée et le cœur (garantis)
     this.rollDrops(def.drops, this.hero.stats.loot, this.player.pos);
     this.bus.emit('toast', { text: `${def.name} est vaincu !`, kind: 'quest' });
     this.bus.emit('action', { kind: 'boss', target: id });
