@@ -1,0 +1,24 @@
+{
+  "name": "nova-cybel",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Nova Cybel — jeu d'aventure en monde ouvert 3D (navigateur, solo et multijoueur P2P)",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "three": "^0.187.0",
+    "trystero": "^0.27.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}
